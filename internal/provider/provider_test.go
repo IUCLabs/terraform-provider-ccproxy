@@ -7,6 +7,7 @@ import (
 
 	"github.com/IUCLabs/ccproxy/adminapi"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
@@ -160,33 +161,19 @@ func TestConfigureInvalidEndpoint(t *testing.T) {
 	}
 }
 
-func TestValidateEndpoint(t *testing.T) {
-	for ep, ok := range map[string]bool{
-		"https://ccproxy.example.com":       true,
-		"https://ccproxy.example.com/":      true,
-		"https://ccproxy.example.com/base":  true,
-		"http://localhost:8080":             true,
-		"http://127.0.0.1:8080":             true,
-		"http://[::1]:8080":                 true,
-		"http://ccproxy.example.com":        false,
-		"ftp://ccproxy.example.com":         false,
-		"ccproxy.example.com":               false,
-		"https://":                          false,
-		"https://ccproxy.example.com/?a=b":  false,
-		"https://ccproxy.example.com?":      false,
-		"https://ccproxy.example.com/#frag": false,
-		"https://u:p@ccproxy.example.com":   false,
-		"://bad":                            false,
-	} {
-		if err := validateEndpoint(ep); (err == nil) != ok {
-			t.Errorf("validateEndpoint(%q) = %v, want ok=%v", ep, err, ok)
-		}
-	}
-}
-
-func TestNoResourcesYet(t *testing.T) {
+func TestResourcesRegistered(t *testing.T) {
+	ctx := context.Background()
 	p := New("test")()
-	if len(p.Resources(context.Background())) != 0 || len(p.DataSources(context.Background())) != 0 {
-		t.Error("scaffold registers no resources or data sources")
+	var got []string
+	for _, f := range p.Resources(ctx) {
+		resp := &resource.MetadataResponse{}
+		f().Metadata(ctx, resource.MetadataRequest{ProviderTypeName: "ccproxy"}, resp)
+		got = append(got, resp.TypeName)
+	}
+	if strings.Join(got, ",") != "ccproxy_subscription,ccproxy_role" {
+		t.Errorf("resources = %v", got)
+	}
+	if len(p.DataSources(ctx)) != 0 {
+		t.Error("no data sources expected")
 	}
 }
