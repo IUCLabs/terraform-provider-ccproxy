@@ -45,10 +45,18 @@ Both are required, from the provider block or the environment; the block wins.
 ```sh
 make build       # or: go build
 make test
-TF_ACC=1 make test   # also run acceptance tests (needs terraform or tofu on PATH)
+TF_ACC=1 make test   # also run acceptance tests (needs terraform on PATH; tofu: see below)
 make lint        # go vet + golangci-lint
 make pre-commit
 make docs        # regenerate docs/ from the schema and examples/
+```
+
+Acceptance tests use `terraform` from `PATH` by default. To run them with
+OpenTofu, point the test framework at it and keep the provider address it
+expects:
+
+```sh
+TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v tofu)" TF_ACC_PROVIDER_NAMESPACE=hashicorp make test
 ```
 
 ## Documentation
