@@ -418,3 +418,56 @@ resource "ccproxy_role" "r" {
 		},
 	})
 }
+
+func TestAccSubscriptionReplaceInRole(t *testing.T) {
+	c, prov := accServer(t)
+	cfg := func(alias, name string) string {
+		return prov + fmt.Sprintf(`
+resource "ccproxy_subscription" "s" {
+  alias = %q
+  name  = %q
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "ccproxy_role" "r" {
+  name            = "ci"
+  subscriptions   = [ccproxy_subscription.s.alias]
+  ttl_seconds     = 60
+  max_ttl_seconds = 60
+}
+`, alias, name)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: accFactories,
+		CheckDestroy:             checkGone(c),
+		Steps: []resource.TestStep{
+			{Config: cfg("team-a", "a@example.com")},
+			{
+				Config: cfg("team-b", "b@example.com"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("ccproxy_subscription.s", plancheck.ResourceActionCreateBeforeDestroy),
+						plancheck.ExpectResourceAction("ccproxy_role.r", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: func(*terraform.State) error {
+					if _, err := c.GetSubscription(context.Background(), "team-a"); !adminapi.IsNotFound(err) {
+						return fmt.Errorf("old alias still present: %v", err)
+					}
+					r, err := c.GetRole(context.Background(), "ci")
+					if err != nil || strings.Join(r.Subscriptions, ",") != "team-b" {
+						return fmt.Errorf("role = %+v, %v", r, err)
+					}
+					return nil
+				},
+			},
+			{
+				Config:      cfg("team-c", "b@example.com"),
+				ExpectError: regexp.MustCompile(`Subscription name already in use`),
+			},
+		},
+	})
+}

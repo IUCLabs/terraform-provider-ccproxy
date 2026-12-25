@@ -2,7 +2,9 @@
 # <VAULT_KV_MOUNT>/<VAULT_SUBSCRIPTIONS_PATH>/<name>, field oauth_token.
 #
 # create_before_destroy lets one apply both delete a subscription and remove it
-# from the roles that list it: Terraform updates the roles first.
+# from the roles that list it: Terraform updates the roles first. It also lets
+# one apply change alias, as long as name changes with it: the new subscription
+# is created before the old one is deleted, and name must be unique.
 resource "ccproxy_subscription" "team_a" {
   alias            = "team-a"
   name             = "team-a@example.com"
