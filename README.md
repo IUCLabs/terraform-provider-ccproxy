@@ -30,6 +30,11 @@ provider "ccproxy" {
 
 Both are required, from the provider block or the environment; the block wins.
 
+## Resources
+
+- [`ccproxy_subscription`](docs/resources/subscription.md): an upstream subscription, by alias. Its setup-token stays in Vault.
+- [`ccproxy_role`](docs/resources/role.md): who may exchange a Vault identity token for a ccproxy key, and which subscriptions those keys use.
+
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0 or [OpenTofu](https://opentofu.org) >= 1.6
@@ -40,6 +45,7 @@ Both are required, from the provider block or the environment; the block wins.
 ```sh
 make build       # or: go build
 make test
+TF_ACC=1 make test   # also run acceptance tests (needs terraform or tofu on PATH)
 make lint        # go vet + golangci-lint
 make pre-commit
 make docs        # regenerate docs/ from the schema and examples/

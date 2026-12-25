@@ -2,10 +2,7 @@ package provider
 
 import (
 	"context"
-	"errors"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -91,7 +88,7 @@ func (p *ccproxyProvider) Configure(ctx context.Context, req provider.ConfigureR
 	if endpoint == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Missing ccproxy endpoint",
 			"Set endpoint in the provider block or the "+envEndpoint+" environment variable.")
-	} else if err := validateEndpoint(endpoint); err != nil {
+	} else if err := adminapi.ValidateEndpoint(endpoint); err != nil {
 		resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Invalid ccproxy endpoint", err.Error())
 	}
 	if token == "" {
@@ -112,34 +109,12 @@ func (p *ccproxyProvider) Configure(ctx context.Context, req provider.ConfigureR
 }
 
 func (p *ccproxyProvider) Resources(_ context.Context) []func() resource.Resource {
-	return nil
+	return []func() resource.Resource{
+		NewSubscriptionResource,
+		NewRoleResource,
+	}
 }
 
 func (p *ccproxyProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return nil
-}
-
-// validateEndpoint applies the rules adminapi.Client enforces per request, so
-// a bad endpoint fails at configure time.
-func validateEndpoint(endpoint string) error {
-	u, err := url.Parse(strings.TrimRight(endpoint, "/"))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return errors.New("endpoint must be an http or https URL without query or fragment")
-	}
-	if u.User != nil {
-		return errors.New("endpoint must not contain userinfo")
-	}
-	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		return errors.New("endpoint must use https unless it is a loopback host")
-	}
-	return nil
-}
-
-func isLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
