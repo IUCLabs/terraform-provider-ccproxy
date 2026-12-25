@@ -50,8 +50,8 @@ func (r *subscriptionResource) Schema(_ context.Context, _ resource.SchemaReques
 		Attributes: map[string]schema.Attribute{
 			"alias": schema.StringAttribute{
 				Description: "Immutable identifier that roles list and metrics carry: " + identifierHelp + ". Changing it replaces the subscription. " +
-					"With `create_before_destroy` and roles that reference `alias`, change `alias` and `name` together: Terraform creates the new " +
-					"subscription, updates the roles, then deletes the old one. Changing `alias` alone fails because the new subscription's `name` " +
+					"With `create_before_destroy`, change `alias` and `name` together, since `name` is unique: Terraform creates the new " +
+					"subscription, updates any roles that reference `alias`, then deletes the old one. Changing `alias` alone fails because the new subscription's `name` " +
 					"is still taken by the old one. Without `create_before_destroy`, a role that lists the subscription blocks the delete: remove " +
 					"the alias from every role's `subscriptions` in one apply, then change it in a separate apply.",
 				Required: true,
