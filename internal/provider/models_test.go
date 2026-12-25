@@ -8,6 +8,8 @@ import (
 
 	"github.com/IUCLabs/ccproxy/adminapi"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -72,9 +74,66 @@ func TestSubscriptionModel(t *testing.T) {
 		t.Errorf("created_at = %s", m.CreatedAt)
 	}
 
+	frac := time.Date(2027, 1, 31, 10, 0, 0, 123456000, time.FixedZone("x", 10*3600))
+	api.TokenExpiresAt = &frac
+	if m := subscriptionModel(subscriptionResourceModel{TokenExpiresAt: types.StringNull()}, api); m.TokenExpiresAt.ValueString() != "2027-01-31T00:00:00.123456Z" {
+		t.Errorf("server value must be shown in UTC with its fraction, got %s", m.TokenExpiresAt)
+	}
+
 	api.TokenExpiresAt = nil
 	if m := subscriptionModel(subscriptionResourceModel{TokenExpiresAt: types.StringValue("2027-01-31T00:00:00Z")}, api); !m.TokenExpiresAt.IsNull() {
 		t.Errorf("cleared expiry must be null, got %s", m.TokenExpiresAt)
+	}
+}
+
+func TestRFC3339Validator(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"2027-01-31T00:00:00Z":           true,
+		"2027-01-31T10:00:00+10:00":      true,
+		"2027-01-31T00:00:00.123456Z":    true,
+		"2027-01-31T00:00:00.1234560Z":   true,
+		"2027-01-31T00:00:00.1234567Z":   false,
+		"2027-01-31T00:00:00.000000001Z": false,
+		"31/01/2027":                     false,
+		"2027-01-31":                     false,
+	} {
+		resp := &validator.StringResponse{}
+		rfc3339Validator{}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(s)}, resp)
+		if resp.Diagnostics.HasError() == ok {
+			t.Errorf("%s: valid = %v, want %v", s, !ok, ok)
+		}
+	}
+}
+
+func TestSameInstant(t *testing.T) {
+	for _, tc := range []struct {
+		state, config types.String
+		want          string
+	}{
+		{types.StringValue("2027-01-31T00:00:00Z"), types.StringValue("2027-01-31T10:00:00+10:00"), "2027-01-31T00:00:00Z"},
+		{types.StringValue("2027-01-31T00:00:00Z"), types.StringValue("2027-01-31T10:00:01+10:00"), "2027-01-31T10:00:01+10:00"},
+		{types.StringNull(), types.StringValue("2027-01-31T10:00:00+10:00"), "2027-01-31T10:00:00+10:00"},
+	} {
+		resp := &planmodifier.StringResponse{PlanValue: tc.config}
+		sameInstant{}.PlanModifyString(context.Background(), planmodifier.StringRequest{StateValue: tc.state, ConfigValue: tc.config, PlanValue: tc.config}, resp)
+		if resp.PlanValue.ValueString() != tc.want {
+			t.Errorf("state %s config %s: plan = %s, want %s", tc.state, tc.config, resp.PlanValue, tc.want)
+		}
+	}
+	resp := &planmodifier.StringResponse{PlanValue: types.StringNull()}
+	sameInstant{}.PlanModifyString(context.Background(), planmodifier.StringRequest{StateValue: types.StringValue("2027-01-31T00:00:00Z"), ConfigValue: types.StringNull(), PlanValue: types.StringNull()}, resp)
+	if !resp.PlanValue.IsNull() {
+		t.Errorf("removing the expiry must plan null, got %s", resp.PlanValue)
+	}
+}
+
+func TestRoleModelDedupesBindings(t *testing.T) {
+	m := roleModel(adminapi.Role{Name: "ci", BoundServiceAccounts: []string{"a/b", "c/d", "a/b"}, BoundGroups: []string{"g", "g"}})
+	if len(m.BoundServiceAccounts.Elements()) != 2 || len(m.BoundGroups.Elements()) != 1 || len(m.BoundEntities.Elements()) != 0 {
+		t.Errorf("bindings = %s %s %s", m.BoundServiceAccounts, m.BoundGroups, m.BoundEntities)
+	}
+	if got := strings.Join(dedupe([]string{"b", "a", "b", "c", "a"}), ","); got != "b,a,c" {
+		t.Errorf("dedupe must keep first-seen order, got %s", got)
 	}
 }
 

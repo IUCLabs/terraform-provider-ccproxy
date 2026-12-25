@@ -15,10 +15,17 @@ An upstream Claude subscription ccproxy sends requests through. Its setup-token 
 ```terraform
 # The setup-token must already be in Vault at
 # <VAULT_KV_MOUNT>/<VAULT_SUBSCRIPTIONS_PATH>/<name>, field oauth_token.
+#
+# create_before_destroy lets one apply both delete a subscription and remove it
+# from the roles that list it: Terraform updates the roles first.
 resource "ccproxy_subscription" "team_a" {
   alias            = "team-a"
   name             = "team-a@example.com"
   token_expires_at = "2027-01-31T00:00:00Z"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Taken out of rotation without deleting it.
@@ -26,6 +33,10 @@ resource "ccproxy_subscription" "spare" {
   alias   = "spare"
   name    = "spare@example.com"
   enabled = false
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 ```
 
@@ -34,13 +45,13 @@ resource "ccproxy_subscription" "spare" {
 
 ### Required
 
-- `alias` (String) Immutable identifier that roles list and metrics carry: 1-63 characters of a-z, 0-9, _ or -, starting with a letter or digit. Changing it replaces the subscription.
+- `alias` (String) Immutable identifier that roles list and metrics carry: 1-63 characters of a-z, 0-9, _ or -, starting with a letter or digit. Changing it replaces the subscription. A role that lists the subscription blocks the replacement, with or without `create_before_destroy`: remove the alias from every role's `subscriptions` in one apply, then change it in a separate apply.
 - `name` (String) Vault KV key of the subscription's setup-token, often the account email. Unique across subscriptions. Renaming points the subscription at a different Vault path: write `oauth_token` at the new path before applying, and keep the old secret for at least 30 seconds afterwards, since each ccproxy replica caches the resolved name for up to 30 seconds (longer while its database is unavailable).
 
 ### Optional
 
 - `enabled` (Boolean) Whether ccproxy may pick this subscription for requests. Existing keys follow a change within about 30 seconds. Defaults to `true`.
-- `token_expires_at` (String) When the setup-token expires, as an RFC 3339 timestamp. Informational only.
+- `token_expires_at` (String) When the setup-token expires, as an RFC 3339 timestamp with at most microsecond precision. Informational only.
 
 ### Read-Only
 

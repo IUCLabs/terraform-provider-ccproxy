@@ -228,3 +228,31 @@ func TestRoleValidateConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleReadDuplicateBindings(t *testing.T) {
+	ctx := context.Background()
+	_, c := adminapitest.NewServer(t)
+	ttl := int64(60)
+	if _, err := c.PutRole(ctx, "ci", adminapi.PutRoleRequest{
+		TTLSeconds: &ttl, MaxTTLSeconds: &ttl,
+		BoundServiceAccounts: []string{"ns/sa", "ns/sa"},
+		BoundGroups:          []string{"g", "h", "g"},
+		BoundEntities:        []string{"e", "e"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.GetRole(ctx, "ci"); err != nil || len(got.BoundGroups) != 3 {
+		t.Fatalf("server must keep the duplicates for this test to mean anything: %+v, %v", got, err)
+	}
+	r := &roleResource{}
+	configured(t, r, c)
+	prior := stateFor(t, r, rolePlan("ci"))
+	rr := &resource.ReadResponse{State: prior}
+	r.Read(ctx, resource.ReadRequest{State: prior}, rr)
+	mustOK(t, rr.Diagnostics)
+	var got roleResourceModel
+	mustOK(t, rr.State.Get(ctx, &got))
+	if len(got.BoundServiceAccounts.Elements()) != 1 || len(got.BoundGroups.Elements()) != 2 || len(got.BoundEntities.Elements()) != 1 {
+		t.Errorf("bindings = %s %s %s", got.BoundServiceAccounts, got.BoundGroups, got.BoundEntities)
+	}
+}

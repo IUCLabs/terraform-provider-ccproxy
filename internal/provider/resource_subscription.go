@@ -21,6 +21,7 @@ var (
 	_ resource.Resource                = &subscriptionResource{}
 	_ resource.ResourceWithConfigure   = &subscriptionResource{}
 	_ resource.ResourceWithImportState = &subscriptionResource{}
+	_ resource.ResourceWithModifyPlan  = &subscriptionResource{}
 )
 
 type subscriptionResource struct {
@@ -48,8 +49,10 @@ func (r *subscriptionResource) Schema(_ context.Context, _ resource.SchemaReques
 			"this resource manages only the metadata and never reads or writes the token.",
 		Attributes: map[string]schema.Attribute{
 			"alias": schema.StringAttribute{
-				Description: "Immutable identifier that roles list and metrics carry: " + identifierHelp + ". Changing it replaces the subscription.",
-				Required:    true,
+				Description: "Immutable identifier that roles list and metrics carry: " + identifierHelp + ". Changing it replaces the subscription. " +
+					"A role that lists the subscription blocks the replacement, with or without `create_before_destroy`: remove the alias from " +
+					"every role's `subscriptions` in one apply, then change it in a separate apply.",
+				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -76,9 +79,12 @@ func (r *subscriptionResource) Schema(_ context.Context, _ resource.SchemaReques
 				Default:     booldefault.StaticBool(true),
 			},
 			"token_expires_at": schema.StringAttribute{
-				Description: "When the setup-token expires, as an RFC 3339 timestamp. Informational only.",
+				Description: "When the setup-token expires, as an RFC 3339 timestamp with at most microsecond precision. Informational only.",
 				Optional:    true,
 				Validators:  []validator.String{rfc3339Validator{}},
+				PlanModifiers: []planmodifier.String{
+					sameInstant{},
+				},
 			},
 			"created_at": schema.StringAttribute{
 				Description: "When the subscription was created.",
@@ -98,6 +104,22 @@ func (r *subscriptionResource) Schema(_ context.Context, _ resource.SchemaReques
 func (r *subscriptionResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	if c := configureClient(req, resp); c != nil {
 		r.client = c
+	}
+}
+
+func (r *subscriptionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state subscriptionResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !plan.UpdatedAt.IsUnknown() {
+		return
+	}
+	plan.UpdatedAt = state.UpdatedAt
+	if plan == state {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), state.UpdatedAt)...)
 	}
 }
 

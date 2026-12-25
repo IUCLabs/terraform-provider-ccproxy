@@ -16,8 +16,9 @@ A ccproxy role: callers whose Vault identity token matches one of its bindings e
 resource "ccproxy_role" "ci" {
   name = "ci"
 
-  # Reference the subscriptions so Terraform creates them first and removes
-  # them from the role before deleting them.
+  # Reference the subscriptions so Terraform creates them first. Removing one
+  # here and deleting it in the same apply needs create_before_destroy on the
+  # ccproxy_subscription, or the delete fails while the role still lists it.
   subscriptions = [
     ccproxy_subscription.team_a.alias,
     ccproxy_subscription.spare.alias,
@@ -37,9 +38,9 @@ resource "ccproxy_role" "ci" {
 
 ### Required
 
-- `max_ttl_seconds` (Number) Longest key lifetime a caller may ask for, in seconds. At least `ttl_seconds`.
+- `max_ttl_seconds` (Number) Longest key lifetime a caller may ask for, in seconds. At least `ttl_seconds` and at most 9223372036.
 - `name` (String) Role name: 1-63 characters of a-z, 0-9, _ or -, starting with a letter or digit. Changing it replaces the role, which deletes every key issued under it.
-- `ttl_seconds` (Number) Default lifetime of an issued key, in seconds. At least 1.
+- `ttl_seconds` (Number) Default lifetime of an issued key, in seconds. At least 1 and at most 9223372036 (about 292 years).
 
 ### Optional
 
@@ -47,7 +48,7 @@ resource "ccproxy_role" "ci" {
 - `bound_groups` (Set of String) Vault group names admitted.
 - `bound_service_accounts` (Set of String) Kubernetes service accounts admitted, as `<namespace>/<serviceaccount>`.
 - `max_keys_per_client` (Number) Active keys kept per subject; `0` means no cap. Defaults to `0`.
-- `subscriptions` (List of String) Aliases of the subscriptions the role's keys use, without duplicates. Each must exist; reference `ccproxy_subscription.<name>.alias` so Terraform orders creation and deletion. Defaults to none.
+- `subscriptions` (List of String) Aliases of the subscriptions the role's keys use, without duplicates. Each must exist; reference `ccproxy_subscription.<name>.alias` so Terraform creates subscriptions before the role lists them. To delete a subscription and remove it from the role in one apply, set `lifecycle { create_before_destroy = true }` on the `ccproxy_subscription`: without it Terraform deletes the subscription before updating the role, and the delete fails because the role still lists it. Defaults to none.
 
 ### Read-Only
 

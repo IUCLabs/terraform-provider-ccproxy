@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/IUCLabs/ccproxy/adminapi"
 	"github.com/IUCLabs/ccproxy/adminapi/adminapitest"
@@ -68,6 +70,11 @@ resource "ccproxy_subscription" "s" {
 		CheckDestroy:             checkGone(c),
 		Steps: []resource.TestStep{
 			{
+				Config:      cfg("team-a", "a@example.com", "  token_expires_at = \"2027-01-31T00:00:00.1234567Z\"\n"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`at most microsecond precision`),
+			},
+			{
 				Config: cfg("team-a", "a@example.com", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("ccproxy_subscription.s", "enabled", "true"),
@@ -80,13 +87,6 @@ resource "ccproxy_subscription" "s" {
 						return nil
 					}),
 				),
-			},
-			{
-				ResourceName:                         "ccproxy_subscription.s",
-				ImportState:                          true,
-				ImportStateId:                        "team-a",
-				ImportStateVerify:                    true,
-				ImportStateVerifyIdentifierAttribute: "alias",
 			},
 			{
 				Config: cfg("team-a", "b@example.com", "  enabled          = false\n  token_expires_at = \"2027-01-31T10:00:00+10:00\"\n"),
@@ -102,6 +102,20 @@ resource "ccproxy_subscription" "s" {
 						return nil
 					}),
 				),
+			},
+			{
+				ResourceName:                         "ccproxy_subscription.s",
+				ImportState:                          true,
+				ImportStateId:                        "team-a",
+				ImportStateVerify:                    true,
+				ImportStateVerifyIdentifierAttribute: "alias",
+				ImportStateVerifyIgnore:              []string{"token_expires_at"},
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 || states[0].Attributes["token_expires_at"] != "2027-01-31T00:00:00Z" {
+						return fmt.Errorf("imported %+v", states)
+					}
+					return nil
+				},
 			},
 			{
 				Config: cfg("team-b", "b@example.com", "  enabled = false\n"),
@@ -177,6 +191,11 @@ resource "ccproxy_role" "r" {
 				ExpectError: regexp.MustCompile(`max_ttl_seconds must be at least ttl_seconds`),
 			},
 			{
+				Config:      cfg("ci", "  ttl_seconds     = 60\n  max_ttl_seconds = 9223372037\n"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)max_ttl_seconds.*between 1 and 9223372036`),
+			},
+			{
 				Config: cfg("ci", full),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("ccproxy_role.r", "subscriptions.#", "2"),
@@ -194,6 +213,28 @@ resource "ccproxy_role" "r" {
 						return nil
 					},
 				),
+			},
+			{
+				PreConfig: func() {
+					ctx := context.Background()
+					r, err := c.GetRole(ctx, "ci")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := c.PutRole(ctx, "ci", adminapi.PutRoleRequest{
+						Subscriptions: r.Subscriptions, TTLSeconds: &r.TTLSeconds, MaxTTLSeconds: &r.MaxTTLSeconds,
+						MaxKeysPerClient:     r.MaxKeysPerClient,
+						BoundServiceAccounts: append(r.BoundServiceAccounts, r.BoundServiceAccounts...),
+						BoundGroups:          append(r.BoundGroups, r.BoundGroups...),
+						BoundEntities:        append(r.BoundEntities, r.BoundEntities...),
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config: cfg("ci", full),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
 			},
 			{
 				ResourceName:                         "ccproxy_role.r",
@@ -275,6 +316,104 @@ resource "ccproxy_subscription" "s" {
 					}
 				},
 				Config: prov,
+			},
+		},
+	})
+}
+
+func TestAccSubscriptionImportOffset(t *testing.T) {
+	c, prov := accServer(t)
+	exp := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
+	if _, err := c.PutSubscription(context.Background(), "team-a", adminapi.PutSubscriptionRequest{Name: "a@example.com", TokenExpiresAt: &exp}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := prov + `
+resource "ccproxy_subscription" "s" {
+  alias            = "team-a"
+  name             = "a@example.com"
+  token_expires_at = "2027-01-31T10:00:00+10:00"
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: accFactories,
+		CheckDestroy:             checkGone(c),
+		Steps: []resource.TestStep{
+			{
+				Config: cfg + `
+import {
+  to = ccproxy_subscription.s
+  id = "team-a"
+}
+`,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("ccproxy_subscription.s", plancheck.ResourceActionNoop)},
+				},
+				Check: resource.TestCheckResourceAttr("ccproxy_subscription.s", "token_expires_at", "2027-01-31T00:00:00Z"),
+			},
+			{
+				Config: cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config: strings.Replace(cfg, "10:00:00+10:00", "10:00:00.5+10:00", 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("ccproxy_subscription.s", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.TestCheckResourceAttr("ccproxy_subscription.s", "token_expires_at", "2027-01-31T10:00:00.5+10:00"),
+			},
+		},
+	})
+}
+
+func TestAccRoleRemoveSubscription(t *testing.T) {
+	c, prov := accServer(t)
+	sub := func(alias string) string {
+		return fmt.Sprintf(`
+resource "ccproxy_subscription" %[1]q {
+  alias = %[1]q
+  name  = "%[1]s@example.com"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+`, alias)
+	}
+	role := func(subs string) string {
+		return fmt.Sprintf(`
+resource "ccproxy_role" "r" {
+  name            = "ci"
+  subscriptions   = [%s]
+  ttl_seconds     = 60
+  max_ttl_seconds = 60
+}
+`, subs)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: accFactories,
+		CheckDestroy:             checkGone(c),
+		Steps: []resource.TestStep{
+			{Config: prov + sub("a") + sub("b") + role("ccproxy_subscription.a.alias, ccproxy_subscription.b.alias")},
+			{
+				Config: prov + sub("a") + role("ccproxy_subscription.a.alias"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("ccproxy_subscription.b", plancheck.ResourceActionDestroy),
+						plancheck.ExpectResourceAction("ccproxy_role.r", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: func(*terraform.State) error {
+					if _, err := c.GetSubscription(context.Background(), "b"); !adminapi.IsNotFound(err) {
+						return fmt.Errorf("subscription b still present: %v", err)
+					}
+					r, err := c.GetRole(context.Background(), "ci")
+					if err != nil || strings.Join(r.Subscriptions, ",") != "a" {
+						return fmt.Errorf("role = %+v, %v", r, err)
+					}
+					return nil
+				},
 			},
 		},
 	})

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/IUCLabs/ccproxy/adminapi"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -47,6 +48,8 @@ type roleResourceModel struct {
 	UpdatedAt            types.String `tfsdk:"updated_at"`
 }
 
+const maxTTLSeconds = math.MaxInt64 / int64(time.Second)
+
 func NewRoleResource() resource.Resource { return &roleResource{} }
 
 func (r *roleResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -85,7 +88,10 @@ func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			},
 			"subscriptions": schema.ListAttribute{
 				Description: "Aliases of the subscriptions the role's keys use, without duplicates. Each must exist; reference " +
-					"`ccproxy_subscription.<name>.alias` so Terraform orders creation and deletion. Defaults to none.",
+					"`ccproxy_subscription.<name>.alias` so Terraform creates subscriptions before the role lists them. " +
+					"To delete a subscription and remove it from the role in one apply, set `lifecycle { create_before_destroy = true }` " +
+					"on the `ccproxy_subscription`: without it Terraform deletes the subscription before updating the role, and the delete " +
+					"fails because the role still lists it. Defaults to none.",
 				ElementType: types.StringType,
 				Optional:    true,
 				Computed:    true,
@@ -96,14 +102,14 @@ func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				},
 			},
 			"ttl_seconds": schema.Int64Attribute{
-				Description: "Default lifetime of an issued key, in seconds. At least 1.",
+				Description: "Default lifetime of an issued key, in seconds. At least 1 and at most 9223372036 (about 292 years).",
 				Required:    true,
-				Validators:  []validator.Int64{int64validator.AtLeast(1)},
+				Validators:  []validator.Int64{int64validator.Between(1, maxTTLSeconds)},
 			},
 			"max_ttl_seconds": schema.Int64Attribute{
-				Description: "Longest key lifetime a caller may ask for, in seconds. At least `ttl_seconds`.",
+				Description: "Longest key lifetime a caller may ask for, in seconds. At least `ttl_seconds` and at most 9223372036.",
 				Required:    true,
-				Validators:  []validator.Int64{int64validator.AtLeast(1)},
+				Validators:  []validator.Int64{int64validator.Between(1, maxTTLSeconds)},
 			},
 			"max_keys_per_client": schema.Int64Attribute{
 				Description: "Active keys kept per subject; `0` means no cap. Defaults to `0`.",

@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -46,7 +47,7 @@ func timeToString(prior types.String, t *time.Time) types.String {
 	if p, err := parseTime(prior); err == nil && p != nil && p.Equal(*t) {
 		return prior
 	}
-	return types.StringValue(t.Format(time.RFC3339))
+	return types.StringValue(t.UTC().Format(time.RFC3339Nano))
 }
 
 func parseTime(s types.String) (*time.Time, error) {
@@ -86,13 +87,25 @@ func listOf(in []string) types.List {
 }
 
 func setOf(in []string) types.Set {
-	return types.SetValueMust(types.StringType, stringElems(in))
+	return types.SetValueMust(types.StringType, stringElems(dedupe(in)))
+}
+
+func dedupe(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 type rfc3339Validator struct{}
 
 func (rfc3339Validator) Description(context.Context) string {
-	return "must be an RFC 3339 timestamp, e.g. 2027-01-31T00:00:00Z"
+	return "must be an RFC 3339 timestamp with at most microsecond precision, e.g. 2027-01-31T00:00:00Z"
 }
 
 func (v rfc3339Validator) MarkdownDescription(ctx context.Context) string {
@@ -100,8 +113,33 @@ func (v rfc3339Validator) MarkdownDescription(ctx context.Context) string {
 }
 
 func (v rfc3339Validator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if _, err := parseTime(req.ConfigValue); err != nil {
+	t, err := parseTime(req.ConfigValue)
+	if err != nil || (t != nil && t.Nanosecond()%int(time.Microsecond) != 0) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid timestamp", v.Description(ctx))
+	}
+}
+
+type sameInstant struct{}
+
+func (sameInstant) Description(context.Context) string {
+	return "keeps the prior value when the configured timestamp is the same instant"
+}
+
+func (m sameInstant) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (sameInstant) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if req.StateValue.IsNull() || req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	prior, err := parseTime(req.StateValue)
+	if err != nil {
+		return
+	}
+	cfg, err := parseTime(req.ConfigValue)
+	if err == nil && prior != nil && cfg != nil && prior.Equal(*cfg) {
+		resp.PlanValue = req.StateValue
 	}
 }
 
