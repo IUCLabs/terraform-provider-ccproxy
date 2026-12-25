@@ -1,0 +1,16 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    uses: IUCLabs/workflows/.github/workflows/release-terraform-provider.yml@v0.1.0
+    permissions:
+      contents: write
+      id-token: write
+    with:
+      vault_role: release-shared
